@@ -1,5 +1,6 @@
 package com.example.todo.service;
 
+import com.example.todo.dto.TodoQuery;
 import com.example.todo.dto.TodoRequest;
 import com.example.todo.dto.TodoResponse;
 import com.example.todo.entity.Todo;
@@ -15,6 +16,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.util.List;
@@ -86,13 +88,13 @@ class TodoServiceTest {
     }
 
     @Test
-    @DisplayName("分页查询：size 超过上限时按上限处理，并按创建时间倒序")
+    @DisplayName("分页查询：size 超过上限时按上限处理")
     @SuppressWarnings("unchecked")
-    void findAllClampsPageSizeAndSortsByCreatedAtDesc() {
+    void findAllClampsPageSize() {
         given(repository.findAll(any(Specification.class), any(Pageable.class)))
                 .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
 
-        service.findAll(null, null, 0, 500);
+        service.findAll(TodoQuery.of(null, null), 0, 500);
 
         ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
         then(repository).should().findAll(any(Specification.class), captor.capture());
@@ -100,7 +102,26 @@ class TodoServiceTest {
         Pageable pageable = captor.getValue();
         assertThat(pageable.getPageSize()).isEqualTo(TodoService.MAX_PAGE_SIZE);
         assertThat(pageable.getPageNumber()).isZero();
-        assertThat(pageable.getSort().getOrderFor("createdAt")).isNotNull();
-        assertThat(pageable.getSort().getOrderFor("createdAt").isDescending()).isTrue();
+        // 排序由 Specification 内的 Criteria API 构造，Pageable 不携带 sort
+        assertThat(pageable.getSort().isUnsorted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("查询条件缺省排序时使用创建时间倒序")
+    void queryDefaultsToCreatedAtSort() {
+        TodoQuery query = TodoQuery.of(false, null);
+
+        assertThat(query.sort()).isEqualTo(TodoQuery.SortKey.CREATED_AT);
+        assertThat(query.priorities()).isNull();
+        assertThat(query.done()).isFalse();
+    }
+
+    @Test
+    @DisplayName("传入空的重要程度列表视为不过滤")
+    void emptyPriorityListMeansNoFilter() {
+        TodoQuery query = new TodoQuery(null, null, List.of(), null, null, null);
+
+        assertThat(query.priorities()).isNull();
+        assertThat(query.sort()).isEqualTo(TodoQuery.SortKey.CREATED_AT);
     }
 }

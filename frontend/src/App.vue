@@ -9,28 +9,43 @@ import {
   Search,
   Check,
   Delete,
-  Close
+  Close,
+  Sunny,
+  Star,
+  Calendar
 } from '@element-plus/icons-vue'
-import { listTodos, createTodo, toggleTodo, updateTodo, deleteTodo } from './api/todos'
+import {
+  listTodos,
+  fetchCounts,
+  createTodo,
+  toggleTodo,
+  updateTodo,
+  deleteTodo
+} from './api/todos'
 
 const PAGE_SIZE = 20
 
-// 四级重要程度，与后端 Todo.Priority 一一对应
+// 四级重要程度。配色刻意避开纯红/纯橙/纯绿，统一降饱和度与明度，
+// 保证四色在同一画面里不打架，同时保留"红=最紧急"的直觉。
 const PRIORITIES = [
-  { value: 'HIGH', label: '高', color: '#e5453a' },
-  { value: 'MEDIUM', label: '中', color: '#3b82f6' },
-  { value: 'LOW', label: '低', color: '#9aa0a6' },
-  { value: 'NONE', label: '无', color: '#c9c9c9' }
+  { value: 'HIGH', label: '高', color: '#E5484D', soft: '#FDECEC' },
+  { value: 'MEDIUM', label: '中', color: '#F08C2E', soft: '#FDF1E3' },
+  { value: 'LOW', label: '低', color: '#3E9B6C', soft: '#E9F5EF' },
+  { value: 'NONE', label: '无', color: '#B4B8BF', soft: '#F4F5F7' }
 ]
 
 function priorityOf(value) {
   return PRIORITIES.find((p) => p.value === value) || PRIORITIES[3]
 }
 
+// 视图定义：query 会被原样传给后端，保证过滤与分页都在数据库侧完成
 const views = [
-  { key: 'all', name: '全部', done: undefined, icon: List },
-  { key: 'open', name: '未完成', done: false, icon: Flag },
-  { key: 'done', name: '已完成', done: true, icon: CircleCheck }
+  { key: 'all', name: '全部', icon: List, query: {} },
+  { key: 'today', name: '我的一天', icon: Sunny, query: { dueDate: 'TODAY' } },
+  { key: 'important', name: '重要', icon: Star, query: { priority: ['HIGH'] } },
+  { key: 'planned', name: '计划', icon: Calendar, query: { hasDueDate: true, sort: 'DUE_DATE' } },
+  { key: 'open', name: '未完成', icon: Flag, query: { done: false } },
+  { key: 'done', name: '已完成', icon: CircleCheck, query: { done: true } }
 ]
 
 const view = ref('all')
@@ -40,7 +55,7 @@ const page = ref(1)
 const todos = ref([])
 const total = ref(0)
 const loading = ref(false)
-const counts = ref({ all: 0, open: 0, done: 0 })
+const counts = ref({ all: 0, open: 0, done: 0, today: 0, important: 0, planned: 0 })
 const draftTitle = ref('')
 const selected = ref(null)
 
@@ -52,11 +67,26 @@ const todayText = computed(() => {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${week}`
 })
 
+function todayStr() {
+  const d = new Date()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
+function buildQuery() {
+  const q = { ...currentView.value.query }
+  if (q.dueDate === 'TODAY') {
+    q.dueDate = todayStr()
+  }
+  return q
+}
+
 async function loadTodos() {
   loading.value = true
   try {
     const data = await listTodos({
-      done: currentView.value.done,
+      ...buildQuery(),
       keyword: keyword.value,
       page: page.value - 1,
       size: PAGE_SIZE
@@ -76,11 +106,7 @@ async function loadTodos() {
 
 async function loadCounts() {
   try {
-    const [open, done] = await Promise.all([
-      listTodos({ done: false, size: 1 }),
-      listTodos({ done: true, size: 1 })
-    ])
-    counts.value = { open: open.total, done: done.total, all: open.total + done.total }
+    counts.value = await fetchCounts()
   } catch (e) {
     ElMessage.error(e.message)
   }
@@ -157,6 +183,10 @@ async function saveTodo(row, patch) {
     if (selected.value && selected.value.id === row.id) {
       selected.value = updated
     }
+    // 重要程度与完成状态会影响各视图的归属，需要刷新侧边栏计数
+    if ('priority' in patch || 'dueDate' in patch || 'done' in patch) {
+      loadCounts()
+    }
   } catch (e) {
     ElMessage.error(e.message)
     loadTodos()
@@ -218,6 +248,14 @@ onMounted(refresh)
           <span class="nav-count">{{ counts[v.key] }}</span>
         </button>
       </nav>
+
+      <div class="legend">
+        <div class="legend-title">重要程度</div>
+        <div v-for="p in PRIORITIES" :key="p.value" class="legend-item">
+          <span class="legend-bar" :style="{ background: p.color }"></span>
+          <span>{{ p.label }}</span>
+        </div>
+      </div>
     </aside>
 
     <main class="main">
@@ -257,6 +295,10 @@ onMounted(refresh)
           :key="row.id"
           class="row"
           :class="{ active: selected && selected.id === row.id }"
+          :style="{
+            '--p': priorityOf(row.priority).color,
+            '--p-soft': priorityOf(row.priority).soft
+          }"
           @click="selected = row"
         >
           <button
@@ -270,39 +312,7 @@ onMounted(refresh)
 
           <span class="row-title" :class="{ done: row.done }">{{ row.title }}</span>
           <span v-if="row.dueDate" class="row-date">{{ row.dueDate }}</span>
-
-          <el-dropdown
-            trigger="click"
-            placement="bottom-end"
-            @command="(p) => setPriority(row, p)"
-          >
-            <button
-              class="flag-btn"
-              :class="{ on: row.priority !== 'NONE' }"
-              :style="{ color: priorityOf(row.priority).color }"
-              :title="`重要程度：${priorityOf(row.priority).label}`"
-              @click.stop
-            >
-              <el-icon :size="16"><Flag /></el-icon>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
-                  v-for="p in PRIORITIES"
-                  :key="p.value"
-                  :command="p.value"
-                >
-                  <span class="prio-option">
-                    <el-icon :size="14" :style="{ color: p.color }"><Flag /></el-icon>
-                    <span>{{ p.label }}</span>
-                    <el-icon v-if="row.priority === p.value" :size="12" class="prio-check">
-                      <Check />
-                    </el-icon>
-                  </span>
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <span class="row-prio">{{ priorityOf(row.priority).label }}</span>
         </div>
       </div>
 
@@ -365,10 +375,13 @@ onMounted(refresh)
               :key="p.value"
               class="prio-chip"
               :class="{ active: selected.priority === p.value }"
-              :style="selected.priority === p.value ? { borderColor: p.color, color: p.color } : {}"
+              :style="{
+                '--p': p.color,
+                '--p-soft': p.soft
+              }"
               @click="setPriority(selected, p.value)"
             >
-              <el-icon :size="13" :style="{ color: p.color }"><Flag /></el-icon>
+              <span class="prio-dot"></span>
               <span>{{ p.label }}</span>
             </button>
           </div>
@@ -487,6 +500,35 @@ onMounted(refresh)
   font-weight: 400;
 }
 
+.legend {
+  margin-top: auto;
+  padding: 12px 12px 4px;
+  border-top: 1px solid var(--line);
+}
+
+.legend-title {
+  font-size: 11px;
+  color: var(--text-sub);
+  margin-bottom: 8px;
+  letter-spacing: 0.5px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-sub);
+  height: 22px;
+}
+
+.legend-bar {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  flex: none;
+}
+
 .main {
   flex: 1;
   min-width: 0;
@@ -582,17 +624,27 @@ onMounted(refresh)
   align-items: center;
   gap: 12px;
   height: 44px;
-  padding: 0 10px;
-  border-radius: 6px;
+  padding: 0 12px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  /* 重要程度用左侧色条 + 浅色描边表达，不占用行内空间 */
+  border: 1px solid color-mix(in srgb, var(--p) 22%, #fff);
+  border-left: 4px solid var(--p);
+  background: color-mix(in srgb, var(--p) 5%, #fff);
   cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, box-shadow 0.14s;
 }
 
 .row:hover {
-  background: var(--hover-bg);
+  background: color-mix(in srgb, var(--p) 9%, #fff);
+  border-color: color-mix(in srgb, var(--p) 34%, #fff);
+  border-left-color: var(--p);
 }
 
 .row.active {
-  background: #eef4fb;
+  background: color-mix(in srgb, var(--p) 13%, #fff);
+  border-color: color-mix(in srgb, var(--p) 45%, #fff);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--p) 16%, transparent);
 }
 
 .check {
@@ -639,41 +691,17 @@ onMounted(refresh)
   flex: none;
 }
 
-.flag-btn {
-  width: 24px;
-  height: 24px;
+.row-prio {
   flex: none;
-  border: none;
-  background: transparent;
-  color: #c9c9c9;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  border-radius: 4px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.row:hover .flag-btn,
-.flag-btn.on {
-  opacity: 1;
-}
-
-.flag-btn:hover {
-  background: #ececec;
-}
-
-.prio-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 72px;
-}
-
-.prio-check {
-  margin-left: auto;
-  color: var(--accent);
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--p) 14%, #fff);
+  color: color-mix(in srgb, var(--p) 72%, #333);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  letter-spacing: 0.5px;
 }
 
 .prio-picker {
@@ -686,24 +714,36 @@ onMounted(refresh)
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 32px;
+  gap: 6px;
+  height: 34px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: #fff;
   color: var(--text-sub);
   font-size: 13px;
   font-family: inherit;
   cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 
 .prio-chip:hover {
-  background: var(--hover-bg);
+  background: var(--p-soft);
+  border-color: color-mix(in srgb, var(--p) 40%, #fff);
 }
 
 .prio-chip.active {
+  background: var(--p-soft);
+  border-color: var(--p);
+  color: color-mix(in srgb, var(--p) 78%, #222);
   font-weight: 600;
-  background: #fafafa;
+}
+
+.prio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--p);
+  flex: none;
 }
 
 .foot {

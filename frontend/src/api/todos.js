@@ -19,7 +19,16 @@ async function request(url, options) {
   return body
 }
 
-export function listTodos({ done, keyword, page = 0, size = 20 } = {}) {
+export function listTodos({
+  done,
+  keyword,
+  priority,
+  dueDate,
+  hasDueDate,
+  sort,
+  page = 0,
+  size = 20
+} = {}) {
   const params = new URLSearchParams()
   if (done !== undefined && done !== null) {
     params.set('done', String(done))
@@ -27,9 +36,27 @@ export function listTodos({ done, keyword, page = 0, size = 20 } = {}) {
   if (keyword) {
     params.set('keyword', keyword)
   }
+  if (Array.isArray(priority)) {
+    priority.forEach((p) => params.append('priority', p))
+  } else if (priority) {
+    params.set('priority', priority)
+  }
+  if (dueDate) {
+    params.set('dueDate', dueDate)
+  }
+  if (hasDueDate !== undefined && hasDueDate !== null) {
+    params.set('hasDueDate', String(hasDueDate))
+  }
+  if (sort) {
+    params.set('sort', sort)
+  }
   params.set('page', String(page))
   params.set('size', String(size))
   return request(`${BASE}?${params.toString()}`)
+}
+
+export function fetchCounts() {
+  return request(`${BASE}/counts`)
 }
 
 export function createTodo(payload) {

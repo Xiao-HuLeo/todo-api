@@ -11,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -252,12 +253,134 @@ class TodoApiIntegrationTest {
                 .andExpect(jsonPath("$.items[0].title").value("完成 100% 的目标"));
     }
 
+    @Test
+    @DisplayName("按重要程度过滤：单个与多个取值")
+    void filterByPriority() throws Exception {
+        createTodoWith("高优", "HIGH", null);
+        createTodoWith("中优", "MEDIUM", null);
+        createTodoWith("低优", "LOW", null);
+        createTodoWith("未设置", null, null);
+
+        mockMvc.perform(get("/api/todos").param("priority", "HIGH"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("高优"));
+
+        mockMvc.perform(get("/api/todos").param("priority", "HIGH", "LOW"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
+
+        mockMvc.perform(get("/api/todos").param("priority", "NONE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("未设置"));
+    }
+
+    @Test
+    @DisplayName("按截止日期过滤：精确匹配与是否设置日期")
+    void filterByDueDate() throws Exception {
+        createTodoWith("今天到期", null, "2026-12-07");
+        createTodoWith("明天到期", null, "2026-12-08");
+        createTodoWith("没有日期", null, null);
+
+        mockMvc.perform(get("/api/todos").param("dueDate", "2026-12-07"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("今天到期"));
+
+        mockMvc.perform(get("/api/todos").param("hasDueDate", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
+
+        mockMvc.perform(get("/api/todos").param("hasDueDate", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("没有日期"));
+    }
+
+    @Test
+    @DisplayName("多个过滤条件同时生效")
+    void filtersCombine() throws Exception {
+        createTodoWith("今天的高优", "HIGH", "2026-12-07");
+        createTodoWith("今天的低优", "LOW", "2026-12-07");
+        createTodoWith("别天的高优", "HIGH", "2026-12-08");
+
+        mockMvc.perform(get("/api/todos")
+                        .param("priority", "HIGH")
+                        .param("dueDate", "2026-12-07"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("今天的高优"));
+    }
+
+    @Test
+    @DisplayName("按截止日期排序时，未设置日期的排在最后")
+    void sortByDueDatePutsNullsLast() throws Exception {
+        createTodoWith("没有日期", null, null);
+        createTodoWith("12-08", null, "2026-12-08");
+        createTodoWith("12-07", null, "2026-12-07");
+
+        mockMvc.perform(get("/api/todos").param("sort", "DUE_DATE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].title").value("12-07"))
+                .andExpect(jsonPath("$.items[1].title").value("12-08"))
+                .andExpect(jsonPath("$.items[2].title").value("没有日期"));
+    }
+
+    @Test
+    @DisplayName("统计接口返回各视图数量")
+    void countsReflectData() throws Exception {
+        createTodoWith("今天的高优", "HIGH", LocalDate.now().toString());
+        createTodoWith("别天的高优", "HIGH", "2030-01-01");
+        createTodoWith("没有日期", "LOW", null);
+        long doneId = createTodoWith("已完成", null, null);
+        mockMvc.perform(patch("/api/todos/{id}/toggle", doneId)).andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/todos/counts"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.all").value(4))
+                .andExpect(jsonPath("$.open").value(3))
+                .andExpect(jsonPath("$.done").value(1))
+                .andExpect(jsonPath("$.today").value(1))
+                .andExpect(jsonPath("$.important").value(2))
+                .andExpect(jsonPath("$.planned").value(2));
+    }
+
+    @Test
+    @DisplayName("查询参数取值非法时返回 400 而不是 500")
+    void invalidQueryParamsReturn400() throws Exception {
+        mockMvc.perform(get("/api/todos").param("priority", "URGENT"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/api/todos").param("dueDate", "2026-13-45"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/api/todos").param("sort", "RANDOM"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
     private long createTodo(String title) throws Exception {
-        String body = mockMvc.perform(post("/api/todos")
+        return createTodoWith(title, null, null);
+    }
+
+    private long createTodoWith(String title, String priority, String dueDate) throws Exception {
+        StringBuilder body = new StringBuilder("{\"title\":\"").append(title).append("\"");
+        if (priority != null) {
+            body.append(",\"priority\":\"").append(priority).append("\"");
+        }
+        if (dueDate != null) {
+            body.append(",\"dueDate\":\"").append(dueDate).append("\"");
+        }
+        body.append("}");
+
+        String created = mockMvc.perform(post("/api/todos")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"" + title + "\"}"))
+                        .content(body.toString()))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(body).get("id").asLong();
+        return objectMapper.readTree(created).get("id").asLong();
     }
 }

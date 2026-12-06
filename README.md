@@ -28,7 +28,8 @@ mvn -B test
 
 | 方法 | 路径 | 说明 | 成功状态码 |
 |---|---|---|---|
-| GET | `/api/todos` | 分页查询列表，可选 `?done=true/false`、`?keyword=xxx`、`?page=0&size=20` | 200 |
+| GET | `/api/todos` | 分页查询列表，支持多维过滤，详见下表 | 200 |
+| GET | `/api/todos/counts` | 各视图的待办数量统计 | 200 |
 | GET | `/api/todos/{id}` | 查询单条 | 200 |
 | POST | `/api/todos` | 新建 | 201（带 Location 头） |
 | PUT | `/api/todos/{id}` | 全量更新 | 200 |
@@ -41,10 +42,15 @@ mvn -B test
 |---|---|---|
 | `done` | 不传 | 按完成状态过滤 |
 | `keyword` | 不传 | 标题关键词，忽略大小写；`%` 与 `_` 按普通字符处理 |
+| `priority` | 不传 | 按重要程度过滤，可重复传参表示多个取值，如 `?priority=HIGH&priority=LOW` |
+| `dueDate` | 不传 | 按截止日期精确过滤，格式 `yyyy-MM-dd` |
+| `hasDueDate` | 不传 | 是否设置了截止日期 |
+| `sort` | `CREATED_AT` | `CREATED_AT` 按创建时间倒序；`DUE_DATE` 按截止日期升序，未设置日期的排在最后 |
 | `page` | `0` | 页码，从 0 开始；小于 0 返回 400 |
 | `size` | `20` | 每页条数，上限 20；超过上限按 20 处理，小于 1 返回 400 |
 
-列表按创建时间倒序返回（同值时按 id 倒序，保证翻页结果稳定）。响应结构：
+多个过滤条件之间是「与」的关系。排序都会以 `id` 作为次级排序键，保证翻页结果稳定、不重不漏。
+所有参数取值非法（枚举值不存在、日期格式错误等）统一返回 400。响应结构：
 
 ```json
 {
@@ -86,6 +92,23 @@ mvn -B test
 - `description` 可选，最长 1000 字符
 - `priority` 可选，取值 `NONE` / `LOW` / `MEDIUM` / `HIGH`，不传默认 `NONE`
 - `dueDate` 可选，格式 `yyyy-MM-dd`
+
+### 数量统计
+
+`GET /api/todos/counts` 返回各视图的待办数量，供前端侧边栏展示：
+
+```json
+{ "all": 5, "open": 5, "done": 0, "today": 2, "important": 2, "planned": 3 }
+```
+
+| 字段 | 含义 |
+|---|---|
+| `all` | 全部 |
+| `open` | 未完成 |
+| `done` | 已完成 |
+| `today` | 截止日期为当天 |
+| `important` | 重要程度为 `HIGH` |
+| `planned` | 已设置截止日期 |
 
 ### 错误响应
 

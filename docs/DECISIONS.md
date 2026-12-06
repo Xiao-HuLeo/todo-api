@@ -62,3 +62,26 @@
 - 理由：三级模型缺少"未设置"这一状态，导致"没想好重要程度"与"中等重要"无法区分。
   引入 `NONE` 后默认值与"用户未做任何选择"一致，不再需要靠 `null` 表达缺失。
 - 可推翻条件：需要与只支持三级的外部系统对接时，可在接口层做映射，不改动枚举本身。
+
+## D10 · 过滤条件收敛为 TodoQuery，列表支持多维筛选
+
+- 决定：列表接口的过滤参数统一封装为 `TodoQuery`（done / keyword / priorities / dueDate / hasDueDate / sort），
+  Service 只接收该对象，不再逐个传参；`priority` 支持重复传参表示多个取值。
+- 理由：过滤维度增加到 5 个后，继续用位置参数会让方法签名难以阅读，调用方也容易传错顺序。
+  收敛为对象后，新增维度只需加字段，不影响已有调用。
+- 可推翻条件：过滤维度继续增长到需要动态组合时，可改为统一的 `filters` 键值对结构。
+
+## D11 · 排序在 Criteria 查询内构造，不用 Pageable 的 Sort
+
+- 决定：排序通过 `criteriaQuery.orderBy(...)` 显式构造，`Pageable` 只负责分页、不携带 sort。
+  「未设置截止日期的排到最后」用 `case when dueDate is null then 1 else 0` 表达式实现。
+- 理由：Spring Data JPA 的 Criteria 查询不支持 `Sort.Order.nullsLast()`，
+  调用时会抛 `UnsupportedOperationException`（实测 3.4.5 版本）。
+  由于所有查询都走 Specification，排序放在 Specification 内可以一并处理空值位置。
+- 可推翻条件：改用 `@Query` 或 QueryDSL 后，可直接用数据库原生的 `NULLS LAST` 语法，届时可移除 case 表达式。
+
+## D12 · 侧边栏计数走独立统计接口
+
+- 决定：新增 `GET /api/todos/counts`，一次返回全部视图的数量；前端不再为每个视图各发一次列表请求。
+- 理由：视图增加到 6 个后，逐个请求会造成 6 次往返；统计接口在数据库侧用 count 完成，不传输列表数据。
+- 可推翻条件：视图数量继续增长且彼此统计口径差异很大时，可拆分为按需查询。
