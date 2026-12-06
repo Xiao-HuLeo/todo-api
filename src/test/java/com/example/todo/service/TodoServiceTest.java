@@ -1,0 +1,70 @@
+package com.example.todo.service;
+
+import com.example.todo.dto.TodoRequest;
+import com.example.todo.dto.TodoResponse;
+import com.example.todo.entity.Todo;
+import com.example.todo.exception.TodoNotFoundException;
+import com.example.todo.repository.TodoRepository;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.never;
+
+@ExtendWith(MockitoExtension.class)
+class TodoServiceTest {
+
+    @Mock
+    private TodoRepository repository;
+
+    @InjectMocks
+    private TodoService service;
+
+    @Test
+    @DisplayName("创建待办时会去掉标题首尾空格并使用默认优先级")
+    void createTrimsTitleAndUsesDefaultPriority() {
+        TodoRequest request = new TodoRequest("  买牛奶  ", null, null, null);
+        given(repository.save(any(Todo.class))).willAnswer(invocation -> {
+            Todo saved = invocation.getArgument(0);
+            saved.setId(1L);
+            return saved;
+        });
+
+        TodoResponse response = service.create(request);
+
+        assertThat(response.id()).isEqualTo(1L);
+        assertThat(response.title()).isEqualTo("买牛奶");
+        assertThat(response.priority()).isEqualTo(Todo.Priority.MEDIUM);
+        assertThat(response.done()).isFalse();
+    }
+
+    @Test
+    @DisplayName("查询不存在的待办时抛出 TodoNotFoundException")
+    void findByIdThrowsWhenMissing() {
+        given(repository.findById(99L)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.findById(99L))
+                .isInstanceOf(TodoNotFoundException.class)
+                .hasMessageContaining("99");
+    }
+
+    @Test
+    @DisplayName("删除不存在的待办时抛异常且不调用 delete")
+    void deleteThrowsWhenMissing() {
+        given(repository.findById(99L)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(99L))
+                .isInstanceOf(TodoNotFoundException.class);
+        then(repository).should(never()).delete(any(Todo.class));
+    }
+}
