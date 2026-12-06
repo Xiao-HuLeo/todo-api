@@ -31,7 +31,7 @@ const PRIORITIES = [
   { value: 'HIGH', label: '高', color: '#E5484D', soft: '#FDECEC' },
   { value: 'MEDIUM', label: '中', color: '#F08C2E', soft: '#FDF1E3' },
   { value: 'LOW', label: '低', color: '#3E9B6C', soft: '#E9F5EF' },
-  { value: 'NONE', label: '无', color: '#B4B8BF', soft: '#F4F5F7' }
+  { value: 'NONE', label: '不重要', color: '#B4B8BF', soft: '#F4F5F7' }
 ]
 
 function priorityOf(value) {
@@ -119,6 +119,10 @@ function refresh() {
 
 function switchView(key) {
   view.value = key
+  // 视图过滤与搜索词是"与"关系，切换视图时清掉搜索词，
+  // 否则新视图会被上一个搜索词继续过滤成空列表
+  keyword.value = ''
+  searchInput.value = ''
   page.value = 1
   selected.value = null
   loadTodos()
@@ -142,16 +146,40 @@ function onPageChange(next) {
   loadTodos()
 }
 
+// 判断一条待办在当前视图（含搜索词）下是否可见，用于添加后给出明确反馈
+function isVisibleInCurrentView(item) {
+  const q = currentView.value.query
+  if (keyword.value && !item.title.toLowerCase().includes(keyword.value.toLowerCase())) {
+    return false
+  }
+  if (q.done !== undefined && item.done !== q.done) {
+    return false
+  }
+  if (q.priority && !q.priority.includes(item.priority)) {
+    return false
+  }
+  if (q.hasDueDate && !item.dueDate) {
+    return false
+  }
+  if (q.dueDate === 'TODAY' && item.dueDate !== todayStr()) {
+    return false
+  }
+  return true
+}
+
 async function addTodo() {
   const title = draftTitle.value.trim()
   if (!title) {
     return
   }
   try {
-    await createTodo({ title, priority: 'NONE' })
+    const created = await createTodo({ title, priority: 'NONE' })
     draftTitle.value = ''
     page.value = 1
     refresh()
+    if (!isVisibleInCurrentView(created)) {
+      ElMessage.info(`已添加，但当前视图「${currentView.value.name}」不显示它`)
+    }
   } catch (e) {
     ElMessage.error(e.message)
   }
@@ -276,7 +304,12 @@ onMounted(refresh)
       </header>
 
       <div class="add">
-        <button class="add-btn" title="添加任务" @click="addTodo">
+        <button
+          class="add-btn"
+          title="添加任务"
+          :disabled="!draftTitle.trim()"
+          @click="addTodo"
+        >
           <el-icon :size="14"><Plus /></el-icon>
         </button>
         <input
@@ -589,10 +622,21 @@ onMounted(refresh)
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background 0.12s, opacity 0.12s;
 }
 
 .add-btn:hover {
   background: var(--accent-hover);
+}
+
+/* 标题为空时禁用：把"点了没反应"变成"一眼就知道点不了" */
+.add-btn:disabled {
+  background: #c8c8c8;
+  cursor: not-allowed;
+}
+
+.add-btn:disabled:hover {
+  background: #c8c8c8;
 }
 
 .add-input {
