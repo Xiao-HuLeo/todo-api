@@ -11,6 +11,9 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -55,7 +58,8 @@ class TodoApiIntegrationTest {
 
         mockMvc.perform(get("/api/todos"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.total").value(1));
 
         mockMvc.perform(patch("/api/todos/{id}/toggle", id))
                 .andExpect(status().isOk())
@@ -101,27 +105,141 @@ class TodoApiIntegrationTest {
     @Test
     @DisplayName("按完成状态与关键词过滤")
     void filterByDoneAndKeyword() throws Exception {
-        mockMvc.perform(post("/api/todos").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"title\":\"学 Spring Boot\"}")).andExpect(status().isCreated());
-        mockMvc.perform(post("/api/todos").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"title\":\"学 Docker\"}")).andExpect(status().isCreated());
-
-        String list = mockMvc.perform(get("/api/todos"))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        long secondId = objectMapper.readTree(list).get(0).get("id").asLong();
+        createTodo("学 Spring Boot");
+        long secondId = createTodo("学 Docker");
 
         mockMvc.perform(patch("/api/todos/{id}/toggle", secondId))
                 .andExpect(status().isOk());
 
-        String doneList = mockMvc.perform(get("/api/todos").param("done", "true"))
+        mockMvc.perform(get("/api/todos").param("done", "true"))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        assertThat(objectMapper.readTree(doneList).size()).isEqualTo(1);
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.total").value(1));
 
-        String keywordList = mockMvc.perform(get("/api/todos").param("keyword", "docker"))
+        mockMvc.perform(get("/api/todos").param("keyword", "docker"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("学 Docker"));
+    }
+
+    @Test
+    @DisplayName("默认返回第一页，size 为 20，并携带总数与总页数")
+    void listDefaultsToFirstPageWithTotal() throws Exception {
+        for (int i = 1; i <= 25; i++) {
+            createTodo("待办 " + i);
+        }
+
+        mockMvc.perform(get("/api/todos"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.total").value(25))
+                .andExpect(jsonPath("$.totalPages").value(2));
+
+        mockMvc.perform(get("/api/todos").param("page", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.items.length()").value(5))
+                .andExpect(jsonPath("$.total").value(25));
+    }
+
+    @Test
+    @DisplayName("相邻两页数据不重不漏")
+    void pagesDoNotOverlap() throws Exception {
+        for (int i = 1; i <= 25; i++) {
+            createTodo("待办 " + i);
+        }
+
+        Set<Long> ids = new HashSet<>();
+        for (String page : new String[]{"0", "1"}) {
+            String body = mockMvc.perform(get("/api/todos").param("page", page))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            objectMapper.readTree(body).get("items")
+                    .forEach(item -> ids.add(item.get("id").asLong()));
+        }
+
+        assertThat(ids).hasSize(25);
+    }
+
+    @Test
+    @DisplayName("size 超过上限时按上限处理")
+    void pageSizeIsCapped() throws Exception {
+        for (int i = 1; i <= 25; i++) {
+            createTodo("待办 " + i);
+        }
+
+        mockMvc.perform(get("/api/todos").param("size", "500"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.total").value(25));
+    }
+
+    @Test
+    @DisplayName("越界页码返回空列表但保留总数")
+    void outOfRangePageReturnsEmptyItems() throws Exception {
+        createTodo("唯一待办");
+
+        mockMvc.perform(get("/api/todos").param("page", "99"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.page").value(99));
+    }
+
+    @Test
+    @DisplayName("非法分页参数返回 400")
+    void invalidPageParamsReturn400() throws Exception {
+        mockMvc.perform(get("/api/todos").param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(get("/api/todos").param("size", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    @DisplayName("total 统计的是过滤之后的结果")
+    void totalReflectsFilters() throws Exception {
+        for (int i = 1; i <= 10; i++) {
+            createTodo("待办 " + i);
+        }
+        long doneId = createTodo("已完成的事");
+        mockMvc.perform(patch("/api/todos/{id}/toggle", doneId))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/todos").param("done", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items.length()").value(1));
+
+        mockMvc.perform(get("/api/todos").param("keyword", "待办"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(10));
+    }
+
+    @Test
+    @DisplayName("关键词中的 % 与 _ 不会被当作通配符")
+    void keywordWildcardsAreEscaped() throws Exception {
+        createTodo("完成 100% 的目标");
+        createTodo("普通待办");
+
+        mockMvc.perform(get("/api/todos").param("keyword", "100%"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("完成 100% 的目标"));
+    }
+
+    private long createTodo(String title) throws Exception {
+        String body = mockMvc.perform(post("/api/todos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"" + title + "\"}"))
+                .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(objectMapper.readTree(keywordList).get(0).get("title").asText()).isEqualTo("学 Docker");
+        return objectMapper.readTree(body).get("id").asLong();
     }
 }

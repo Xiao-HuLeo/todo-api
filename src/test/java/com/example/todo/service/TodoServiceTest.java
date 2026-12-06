@@ -8,10 +8,16 @@ import com.example.todo.repository.TodoRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,5 +72,24 @@ class TodoServiceTest {
         assertThatThrownBy(() -> service.delete(99L))
                 .isInstanceOf(TodoNotFoundException.class);
         then(repository).should(never()).delete(any(Todo.class));
+    }
+
+    @Test
+    @DisplayName("分页查询：size 超过上限时按上限处理，并按创建时间倒序")
+    @SuppressWarnings("unchecked")
+    void findAllClampsPageSizeAndSortsByCreatedAtDesc() {
+        given(repository.findAll(any(Specification.class), any(Pageable.class)))
+                .willReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
+
+        service.findAll(null, null, 0, 500);
+
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        then(repository).should().findAll(any(Specification.class), captor.capture());
+
+        Pageable pageable = captor.getValue();
+        assertThat(pageable.getPageSize()).isEqualTo(TodoService.MAX_PAGE_SIZE);
+        assertThat(pageable.getPageNumber()).isZero();
+        assertThat(pageable.getSort().getOrderFor("createdAt")).isNotNull();
+        assertThat(pageable.getSort().getOrderFor("createdAt").isDescending()).isTrue();
     }
 }
