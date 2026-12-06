@@ -18,8 +18,12 @@ import java.time.LocalDateTime;
 @Table(name = "todos")
 public class Todo {
 
+    /**
+     * 重要程度，共四级。
+     * NONE 表示"未设置"，新建待办时默认使用。
+     */
     public enum Priority {
-        LOW, MEDIUM, HIGH
+        NONE, LOW, MEDIUM, HIGH
     }
 
     @Id
@@ -37,7 +41,7 @@ public class Todo {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
-    private Priority priority = Priority.MEDIUM;
+    private Priority priority = Priority.NONE;
 
     private LocalDate dueDate;
 

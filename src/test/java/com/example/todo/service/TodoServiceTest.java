@@ -37,7 +37,7 @@ class TodoServiceTest {
     private TodoService service;
 
     @Test
-    @DisplayName("创建待办时会去掉标题首尾空格并使用默认优先级")
+    @DisplayName("创建待办时会去掉标题首尾空格并使用默认优先级 NONE")
     void createTrimsTitleAndUsesDefaultPriority() {
         TodoRequest request = new TodoRequest("  买牛奶  ", null, null, null);
         given(repository.save(any(Todo.class))).willAnswer(invocation -> {
@@ -50,8 +50,19 @@ class TodoServiceTest {
 
         assertThat(response.id()).isEqualTo(1L);
         assertThat(response.title()).isEqualTo("买牛奶");
-        assertThat(response.priority()).isEqualTo(Todo.Priority.MEDIUM);
+        assertThat(response.priority()).isEqualTo(Todo.Priority.NONE);
         assertThat(response.done()).isFalse();
+    }
+
+    @Test
+    @DisplayName("四级优先级均可显式设置")
+    void createAcceptsAllFourPriorities() {
+        given(repository.save(any(Todo.class))).willAnswer(invocation -> invocation.getArgument(0));
+
+        for (Todo.Priority priority : Todo.Priority.values()) {
+            TodoResponse response = service.create(new TodoRequest("任务", null, priority, null));
+            assertThat(response.priority()).isEqualTo(priority);
+        }
     }
 
     @Test

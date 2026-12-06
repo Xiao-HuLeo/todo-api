@@ -103,6 +103,24 @@ class TodoApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("不传 priority 时默认为 NONE，四级取值均可写入")
+    void prioritySupportsFourLevels() throws Exception {
+        mockMvc.perform(post("/api/todos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"未设置优先级\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.priority").value("NONE"));
+
+        for (String priority : new String[]{"NONE", "LOW", "MEDIUM", "HIGH"}) {
+            mockMvc.perform(post("/api/todos")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"title\":\"优先级 " + priority + "\",\"priority\":\"" + priority + "\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.priority").value(priority));
+        }
+    }
+
+    @Test
     @DisplayName("按完成状态与关键词过滤")
     void filterByDoneAndKeyword() throws Exception {
         createTodo("学 Spring Boot");

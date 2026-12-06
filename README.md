@@ -84,7 +84,7 @@ mvn -B test
 
 - `title` 必填，最长 120 字符
 - `description` 可选，最长 1000 字符
-- `priority` 可选，取值 `LOW` / `MEDIUM` / `HIGH`，不传默认 `MEDIUM`
+- `priority` 可选，取值 `NONE` / `LOW` / `MEDIUM` / `HIGH`，不传默认 `NONE`
 - `dueDate` 可选，格式 `yyyy-MM-dd`
 
 ### 错误响应
